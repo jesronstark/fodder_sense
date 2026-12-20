@@ -1,0 +1,67 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply font-sans bg-earth-50 text-stone-900 dark:bg-[#0b120e] dark:text-stone-100;
+  }
+
+  *:focus-visible {
+    @apply outline-none ring-2 ring-brand-500 ring-offset-2 ring-offset-earth-50 dark:ring-offset-stone-950;
+  }
+}
+
+@layer components {
+  .card-surface {
+    @apply bg-white dark:bg-[#121c16] border border-earth-200/80 dark:border-emerald-950/90 rounded-2xl shadow-soft;
+  }
+
+  .card-hover {
+    @apply transition-all duration-200 hover:shadow-md hover:border-brand-300/80 dark:hover:border-emerald-800;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .input-field {
+    @apply w-full rounded-xl border border-stone-300 dark:border-emerald-900 bg-white dark:bg-[#0d1611] px-3.5 py-2.5 text-sm text-stone-900 dark:text-stone-100 placeholder-stone-400 dark:placeholder-stone-500 transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none;
+  }
+
+  .label-text {
+    @apply block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1.5;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-stone-300 dark:bg-emerald-900 rounded-full;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-stone-400 dark:bg-emerald-800;
+}
+
+/* Hide scrollbars on horizontal pill bars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
