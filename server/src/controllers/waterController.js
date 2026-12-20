@@ -34,7 +34,7 @@ const exportCsv = asyncHandler(async (req, res) => {
       { key: 'avgHumidity', label: 'Avg Humidity (%)' },
       { key: 'source', label: 'Data Source' },
     ],
-    records.map((r) => r.toJSON())
+    records
   );
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

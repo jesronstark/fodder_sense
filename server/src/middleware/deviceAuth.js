@@ -1,6 +1,7 @@
 'use strict';
 
-const { Device } = require('../models');
+const { one } = require('../config/db');
+const { normalizeDevice } = require('../utils/serialize');
 const { hashApiKey } = require('../utils/crypto');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
@@ -13,10 +14,12 @@ const requireDevice = asyncHandler(async (req, _res, next) => {
   const apiKey = req.headers['x-api-key'];
   if (!apiKey) throw ApiError.unauthorized('Missing x-api-key header');
 
-  const device = await Device.findOne({ apiKeyHash: hashApiKey(apiKey) });
-  if (!device) throw ApiError.unauthorized('Invalid device API key');
+  const row = await one('SELECT * FROM devices WHERE api_key_hash = $1', [
+    hashApiKey(String(apiKey)),
+  ]);
+  if (!row) throw ApiError.unauthorized('Invalid device API key');
 
-  req.device = device;
+  req.device = normalizeDevice(row);
   return next();
 });
 

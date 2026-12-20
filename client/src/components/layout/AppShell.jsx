@@ -32,7 +32,7 @@ export default function AppShell() {
   const { user, isAdmin, logout } = useAuth();
   const { isDark, toggleTheme } = useTheme();
   const { lang, toggleLang, t } = useLanguage();
-  const { connected, settings, unreadCount } = useSocket();
+  const { connected, unreadCount } = useSocket();
   const navigate = useNavigate();
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -177,9 +177,6 @@ export default function AppShell() {
                   </span>
                 )}
               </Badge>
-              {settings?.demoMode && (
-                <Badge color="earth">{t('demoMode')}</Badge>
-              )}
             </div>
           </div>
 

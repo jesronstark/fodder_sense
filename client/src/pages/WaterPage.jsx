@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Bar,
@@ -23,7 +23,6 @@ import {
   Waves,
 } from 'lucide-react';
 import api from '../api/client';
-import { useSocket } from '../context/SocketContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { Badge, Button, Card, EmptyState, PageHeader, Skeleton } from '../components/ui';
@@ -100,7 +99,6 @@ function ChartTooltip({ active, payload, label }) {
 export default function WaterPage() {
   const { t } = useLanguage();
   const { addToast } = useToast();
-  const { socket } = useSocket();
 
   const [summary, setSummary] = useState(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
@@ -117,8 +115,6 @@ export default function WaterPage() {
   const [recordsLoading, setRecordsLoading] = useState(true);
   const [recordsError, setRecordsError] = useState('');
   const [exporting, setExporting] = useState(false);
-
-  const refreshTimer = useRef(null);
 
   const loadSummary = useCallback(async () => {
     try {
@@ -178,23 +174,16 @@ export default function WaterPage() {
     loadRecords(page, appliedFilters);
   }, [page, appliedFilters, loadRecords]);
 
-  // Live refresh when a pump run is recorded (debounced to coalesce bursts).
+  // Quietly refresh analytics while the page is open (pump runs update usage).
   useEffect(() => {
-    if (!socket) return undefined;
-    const onWater = () => {
-      if (refreshTimer.current) clearTimeout(refreshTimer.current);
-      refreshTimer.current = setTimeout(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
         loadSummary();
         loadDaily(chartDays);
-        loadRecords(page, appliedFilters);
-      }, 600);
-    };
-    socket.on('water:updated', onWater);
-    return () => {
-      socket.off('water:updated', onWater);
-      if (refreshTimer.current) clearTimeout(refreshTimer.current);
-    };
-  }, [socket, chartDays, page, appliedFilters, loadSummary, loadDaily, loadRecords]);
+      }
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [chartDays, loadSummary, loadDaily]);
 
   const applyFilters = (e) => {
     e.preventDefault();
@@ -721,14 +710,8 @@ export default function WaterPage() {
                             {record.pumpRunCount || 0}
                           </td>
                           <td className="py-3 pl-3">
-                            <Badge color={record.source === 'measured' ? 'green' : record.source === 'seed' ? 'earth' : 'blue'}>
-                              {record.source === 'measured'
-                                ? 'Measured'
-                                : record.source === 'simulated'
-                                ? 'Simulated'
-                                : record.source === 'seed'
-                                ? 'Sample data'
-                                : record.source}
+                            <Badge color={record.source === 'measured' ? 'green' : 'blue'}>
+                              {record.source === 'measured' ? 'Measured' : record.source}
                             </Badge>
                           </td>
                         </tr>

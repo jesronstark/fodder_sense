@@ -29,7 +29,6 @@ export const translations = {
     pumpOff: 'Pump OFF',
     autoMode: 'Automatic',
     manualMode: 'Manual',
-    demoMode: 'Demo Mode',
     // Dashboard
     dashTitle: 'Farm Overview',
     dashSubtitle: 'Live indoor hydroponic monitoring & adaptive control',
@@ -123,7 +122,6 @@ export const translations = {
     pumpOff: 'பம்ப் நிறுத்தம்',
     autoMode: 'தானியங்கி',
     manualMode: 'கைமுறை',
-    demoMode: 'மாதிரி முறை',
     dashTitle: 'பண்ணை நிலை',
     dashSubtitle: 'நேரடி ஹைட்ரோபோனிக் கண்காணிப்பு மற்றும் கட்டுப்பாடு',
     temperature: 'வெப்பநிலை',

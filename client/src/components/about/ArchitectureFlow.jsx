@@ -17,13 +17,13 @@ const STEPS = [
   {
     icon: Cloud,
     title: 'Cloud API & DB',
-    desc: 'Express API + MongoDB (Mongoose) stores live telemetry and automation state',
+    desc: 'Vercel serverless API + Supabase Postgres stores telemetry and automation state',
     color: 'from-sky-500 to-blue-600',
   },
   {
     icon: MonitorSmartphone,
     title: 'Live Dashboard',
-    desc: 'Real-time Socket.io charts, growth tracker & alerts',
+    desc: 'Auto-refreshing charts, growth tracker & alerts',
     color: 'from-teal-500 to-emerald-600',
   },
   {

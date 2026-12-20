@@ -45,7 +45,6 @@ const DEFAULT_FORM = {
   farmLocation: '',
   systemEnabled: true,
   pumpMode: 'auto',
-  demoMode: true,
   minWaterLevel: 20,
   warningWaterLevel: 35,
   minTemp: 18,
@@ -74,7 +73,6 @@ function settingsToForm(settings) {
     farmLocation: settings.farmLocation || '',
     systemEnabled: pick(settings.systemEnabled, true),
     pumpMode: settings.pumpMode || 'auto',
-    demoMode: pick(settings.demoMode, false),
     minWaterLevel: pick(t.minWaterLevel, DEFAULT_FORM.minWaterLevel),
     warningWaterLevel: pick(t.warningWaterLevel, DEFAULT_FORM.warningWaterLevel),
     minTemp: pick(t.minTemp, DEFAULT_FORM.minTemp),
@@ -304,7 +302,6 @@ export default function SettingsPage() {
       farmLocation: form.farmLocation.trim(),
       systemEnabled: form.systemEnabled,
       pumpMode: form.pumpMode,
-      demoMode: form.demoMode,
       thresholds: {
         minWaterLevel: Number(form.minWaterLevel),
         warningWaterLevel: Number(form.warningWaterLevel),
@@ -528,24 +525,6 @@ export default function SettingsPage() {
                   })}
                 </div>
               </div>
-
-              <div className="flex items-start justify-between gap-4 p-4 rounded-2xl bg-earth-50 dark:bg-emerald-950/40 border border-earth-100 dark:border-emerald-950">
-                <div>
-                  <p className="text-sm font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
-                    Demo Mode
-                    {form.demoMode && <Badge color="earth">Simulated sensors</Badge>}
-                  </p>
-                  <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 leading-relaxed">
-                    Generates realistic ESP32 readings every few seconds so you can explore the
-                    dashboard without hardware. Turn OFF when your physical controller is connected.
-                  </p>
-                </div>
-                <Toggle
-                  checked={form.demoMode}
-                  onChange={(v) => setField('demoMode', v)}
-                  label="Demo Mode"
-                />
-              </div>
             </div>
           </Card>
         </motion.div>
@@ -557,7 +536,7 @@ export default function SettingsPage() {
           <SectionTitle
             icon={ShieldCheck}
             title="Water safety & adaptive thresholds"
-            description="The automation engine checks these rules every 5 seconds and before every pump start."
+            description="The automation engine checks these rules before every pump start and on each controller heartbeat."
             right={<Badge color="green">Safety enforced by server</Badge>}
           />
 

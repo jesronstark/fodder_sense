@@ -48,7 +48,7 @@ const FEATURES = [
   {
     icon: Activity,
     title: 'Live sensor monitoring',
-    desc: 'Temperature, humidity, tank water level and sensor health stream to your dashboard in real time over Socket.io.',
+    desc: 'Temperature, humidity, tank water level and sensor health refresh automatically on your dashboard.',
     tone: 'bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300',
   },
   {
@@ -88,10 +88,10 @@ const FEATURES = [
     tone: 'bg-earth-100 text-earth-800 dark:bg-emerald-950/60 dark:text-earth-200',
   },
   {
-    icon: Gauge,
-    title: 'Demo simulator included',
-    desc: 'No hardware yet? Demo Mode generates realistic telemetry and lets you trigger heat, low-water and fault scenarios.',
-    tone: 'bg-brand-100 text-brand-700 dark:bg-emerald-950/70 dark:text-brand-300',
+    icon: Cloud,
+    title: 'Serverless cloud backend',
+    desc: 'The REST API runs as Vercel functions on Supabase Postgres — no servers to babysit, with row-level security on every table.',
+    tone: 'bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300',
   },
 ];
 
@@ -128,8 +128,8 @@ const STACK = [
   { label: 'HC-SR04', detail: 'Tank depth' },
   { label: 'React + Vite', detail: 'Dashboard UI' },
   { label: 'Node + Express', detail: 'REST API' },
-  { label: 'MongoDB', detail: 'Mongoose data layer' },
-  { label: 'Socket.io', detail: 'Real-time events' },
+  { label: 'Vercel', detail: 'Serverless functions' },
+  { label: 'Supabase', detail: 'Postgres + RLS' },
   { label: 'Tailwind CSS', detail: 'Mobile-first design' },
 ];
 
@@ -547,13 +547,14 @@ export default function AboutPage() {
                 Under the hood
               </span>
               <h2 className="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight text-stone-900 dark:text-stone-50">
-                A MERN stack built for reliable IoT telemetry
+                A serverless stack built for reliable IoT telemetry
               </h2>
               <p className="mt-3 text-sm sm:text-base text-stone-600 dark:text-stone-300 leading-relaxed">
-                The controller talks to a REST API with a device-specific key. A Node.js service
-                validates every reading, stores it in MongoDB, runs the automation watchdog and
-                pushes updates to every open dashboard over Socket.io. The React client is
-                installable, mobile-first and speaks both English and Tamil.
+                The controller talks to a REST API with a device-specific key. The API runs as
+                Vercel serverless functions: it validates every reading, stores it in Supabase
+                Postgres, evaluates automation and safety rules on every controller heartbeat, and
+                the React client polls for fresh data. The dashboard is mobile-first and speaks both
+                English and Tamil.
               </p>
 
               <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -573,7 +574,8 @@ export default function AboutPage() {
                   'JWT authentication with admin and farmer roles',
                   'Device API keys stored only as SHA-256 hashes',
                   'Zod request validation and rate limiting on every route',
-                  'Automatic data retention with TTL indexes (30d readings, 90d alerts)',
+                  'Row Level Security on every Supabase table — only the API can read or write',
+                  'Automatic data retention cleanup (30d readings, 90d alerts)',
                 ].map((line) => (
                   <li key={line} className="flex items-start gap-2.5">
                     <CheckCircle2 className="w-4 h-4 text-brand-600 dark:text-brand-400 shrink-0 mt-0.5" />
@@ -602,7 +604,7 @@ export default function AboutPage() {
                 <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                   {[
                     { icon: Clock, label: '1. Push reading every 5s' },
-                    { icon: Cloud, label: '2. API stores + broadcasts' },
+                    { icon: Cloud, label: '2. API stores + checks safety' },
                     { icon: Gauge, label: '3. Poll pump commands + ack' },
                   ].map(({ icon: Icon, label }) => (
                     <div
@@ -663,7 +665,7 @@ export default function AboutPage() {
                 </li>
                 <li className="flex items-start gap-2.5">
                   <Waves className="w-4 h-4 text-brand-600 dark:text-brand-400 shrink-0 mt-0.5" />
-                  Software: MERN stack with Socket.io real-time updates
+                  Software: React + Express on Vercel serverless, Supabase Postgres
                 </li>
                 <li className="flex items-start gap-2.5">
                   <MapPin className="w-4 h-4 text-brand-600 dark:text-brand-400 shrink-0 mt-0.5" />
@@ -828,7 +830,7 @@ export default function AboutPage() {
         </div>
         <div className="border-t border-earth-200/60 dark:border-emerald-950">
           <p className="max-w-6xl mx-auto px-4 sm:px-6 py-4 text-[11px] text-stone-400 dark:text-stone-500 text-center sm:text-left">
-            © {new Date().getFullYear()} Fodder Sense · Smart Hydroponic Fodder · An IoT & MERN stack project
+            © {new Date().getFullYear()} Fodder Sense · Smart Hydroponic Fodder · An IoT & serverless web project
           </p>
         </div>
       </footer>

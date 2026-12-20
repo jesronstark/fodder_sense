@@ -2,7 +2,9 @@
 
 const jwt = require('jsonwebtoken');
 const env = require('../config/env');
-const { User } = require('../models');
+const { one } = require('../config/db');
+const { serializeUser, isUuid } = require('../utils/serialize');
+const { safeEqual } = require('../utils/crypto');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -19,12 +21,14 @@ const requireAuth = asyncHandler(async (req, _res, next) => {
     throw ApiError.unauthorized('Your session has expired. Please sign in again.');
   }
 
-  const user = await User.findById(payload.sub);
-  if (!user || !user.isActive) {
+  if (!isUuid(payload.sub)) throw ApiError.unauthorized('Account not found or disabled');
+
+  const row = await one('SELECT * FROM users WHERE id = $1', [payload.sub]);
+  if (!row || !row.is_active) {
     throw ApiError.unauthorized('Account not found or disabled');
   }
 
-  req.user = user;
+  req.user = serializeUser(row);
   return next();
 });
 
@@ -39,4 +43,25 @@ function authorize(...roles) {
   };
 }
 
-module.exports = { requireAuth, authorize };
+/**
+ * Allows either an admin JWT or the shared CRON_SECRET (Vercel Cron sends it
+ * as `Authorization: Bearer <CRON_SECRET>`).
+ */
+function requireCronOrAdmin(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+
+  if (token && env.cronSecret && token.length === env.cronSecret.length && safeEqual(token, env.cronSecret)) {
+    return next();
+  }
+
+  return requireAuth(req, res, (err) => {
+    if (err) return next(err);
+    if (req.user?.role !== 'admin') {
+      return next(ApiError.forbidden('Only an administrator can perform this action'));
+    }
+    return next();
+  });
+}
+
+module.exports = { requireAuth, authorize, requireCronOrAdmin };

@@ -3,9 +3,6 @@ import {
   Activity,
   Cpu,
   Droplets,
-  Flame,
-  RefreshCw,
-  ShieldAlert,
   Thermometer,
   Waves,
   Wifi,
@@ -24,7 +21,7 @@ import api from '../api/client';
 import { useSocket } from '../context/SocketContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
-import { Badge, Button, Card, PageHeader, Skeleton } from '../components/ui';
+import { Badge, Card, PageHeader, Skeleton } from '../components/ui';
 import WaterGauge from '../components/sensors/WaterGauge';
 import { formatChartTime, formatRelativeTime } from '../utils/formatters';
 
@@ -39,7 +36,6 @@ export default function SensorsPage() {
   const [history, setHistory] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [simBusy, setSimBusy] = useState('');
 
   const fetchHistory = async (r) => {
     setLoading(true);
@@ -58,7 +54,7 @@ export default function SensorsPage() {
     fetchHistory(range);
   }, [range]);
 
-  // Append real-time Socket.io readings seamlessly with no page refresh
+  // Append newly polled readings seamlessly with no page refresh
   const merged = (() => {
     const existingIds = new Set(history.map((r) => r.id));
     const extras = liveBuffer.filter((r) => !existingIds.has(r.id));
@@ -75,18 +71,6 @@ export default function SensorsPage() {
     minTemp: 18,
     maxTemp: 32,
     highHumiditySkip: 85,
-  };
-
-  const runDemoScenario = async (action) => {
-    setSimBusy(action);
-    try {
-      await api.post('/sensors/demo-action', { action });
-      addToast({ title: `Demo scenario "${action.replace('_', ' ')}" triggered`, severity: 'info' });
-    } catch (err) {
-      addToast({ title: 'Demo action failed', message: err.friendlyMessage, severity: 'critical' });
-    } finally {
-      setSimBusy('');
-    }
   };
 
   const sensorCards = [
@@ -307,44 +291,6 @@ export default function SensorsPage() {
           })}
         </div>
       </div>
-
-      {/* Demo Mode Quick Scenario Tester */}
-      {settings?.demoMode && (
-        <Card className="p-5 bg-earth-100/70 dark:bg-emerald-950/30 border-earth-300/70 dark:border-emerald-900">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-            <div>
-              <h3 className="font-extrabold text-base flex items-center gap-2">
-                <RefreshCw className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-                Demo Simulator Controls
-              </h3>
-              <p className="text-xs text-stone-600 dark:text-stone-400">
-                Test alerts, safety cutoffs, and adaptive watering without physical hardware.
-              </p>
-            </div>
-            <Badge color="earth">Demo Mode ON</Badge>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" size="sm" loading={simBusy === 'refill'} onClick={() => runDemoScenario('refill')}>
-              <Droplets className="w-3.5 h-3.5 text-sky-500" /> Refill Tank (92%)
-            </Button>
-            <Button variant="secondary" size="sm" loading={simBusy === 'hot_spike'} onClick={() => runDemoScenario('hot_spike')}>
-              <Flame className="w-3.5 h-3.5 text-orange-500" /> Trigger Hot Spike (35°C)
-            </Button>
-            <Button variant="secondary" size="sm" loading={simBusy === 'low_water'} onClick={() => runDemoScenario('low_water')}>
-              <Waves className="w-3.5 h-3.5 text-red-500" /> Simulate Low Water (14%)
-            </Button>
-            <Button variant="secondary" size="sm" loading={simBusy === 'high_humidity'} onClick={() => runDemoScenario('high_humidity')}>
-              <Droplets className="w-3.5 h-3.5 text-emerald-500" /> High Humidity (90%)
-            </Button>
-            <Button variant="secondary" size="sm" loading={simBusy === 'sensor_fault'} onClick={() => runDemoScenario('sensor_fault')}>
-              <ShieldAlert className="w-3.5 h-3.5 text-red-600" /> Sensor Fault
-            </Button>
-            <Button variant="primary" size="sm" loading={simBusy === 'normalize'} onClick={() => runDemoScenario('normalize')}>
-              Reset Normal
-            </Button>
-          </div>
-        </Card>
-      )}
     </div>
   );
 }

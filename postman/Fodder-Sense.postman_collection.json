@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "f0dde2a4-7c1e-4a55-9c1a-f0dde2a4f00d",
     "name": "Fodder Sense API",
-    "description": "Fodder Sense — MERN IoT hydroponic fodder dashboard API.\n\nQuick start:\n1. Start the server (default http://localhost:5050).\n2. Adjust `baseUrl` if your API runs elsewhere (include /api).\n3. Run **Auth → Login (Admin)** — the test script stores `token` automatically.\n4. Device requests use the `deviceApiKey` variable (must match server/.env `DEFAULT_DEVICE_API_KEY`).\n5. Collection-level auth is Bearer `{{token}}`; public and device requests override it with No Auth.\n\nFull reference: docs/API.md",
+    "description": "Fodder Sense — Supabase/Postgres + serverless IoT hydroponic fodder dashboard API.\n\nQuick start:\n1. Start the server (default http://localhost:5050) or use your Vercel deployment.\n2. Adjust `baseUrl` if your API runs elsewhere (include /api).\n3. Edit the `loginEmail` / `loginPassword` variables to match ADMIN_EMAIL / ADMIN_PASSWORD, then run **Auth → Login (Admin)** — the test script stores `token` automatically.\n4. Register a device with **Device API → Register device (admin only)** and paste the returned key (shown once) into the `deviceApiKey` variable.\n5. Collection-level auth is Bearer `{{token}}`; public and device requests override it with No Auth.\n\nNo demo accounts or sample data exist. Full reference: docs/API.md",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -14,12 +14,14 @@
   "variable": [
     { "key": "baseUrl", "value": "http://localhost:5050/api", "type": "string" },
     { "key": "token", "value": "", "type": "string" },
-    { "key": "deviceApiKey", "value": "fs_dev_fodder_sense_demo_key_2026", "type": "string" },
-    { "key": "userId", "value": "000000000000000000000000", "type": "string" },
-    { "key": "scheduleId", "value": "000000000000000000000000", "type": "string" },
-    { "key": "notificationId", "value": "000000000000000000000000", "type": "string" },
-    { "key": "contactId", "value": "000000000000000000000000", "type": "string" },
-    { "key": "commandId", "value": "cmd-sample", "type": "string" }
+    { "key": "loginEmail", "value": "admin@example.com", "type": "string" },
+    { "key": "loginPassword", "value": "", "type": "string" },
+    { "key": "deviceApiKey", "value": "", "type": "string" },
+    { "key": "userId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "scheduleId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "notificationId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "contactId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "commandId", "value": "cmd_0000000000000000", "type": "string" }
   ],
   "item": [
     {
@@ -71,10 +73,10 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"admin@foddersense.io\",\n  \"password\": \"Admin@12345\"\n}"
+              "raw": "{\n  \"email\": \"{{loginEmail}}\",\n  \"password\": \"{{loginPassword}}\"\n}"
             },
             "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
-            "description": "Stores the JWT in the collection variable `token` for all authenticated requests."
+            "description": "Set `loginEmail` / `loginPassword` collection variables to the admin account you bootstrapped (ADMIN_EMAIL / ADMIN_PASSWORD). Stores the JWT in `token` for all authenticated requests."
           },
           "event": [
             {
@@ -102,9 +104,10 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"farmer@foddersense.io\",\n  \"password\": \"Farmer@12345\"\n}"
+              "raw": "{\n  \"email\": \"ravi.farmer@example.com\",\n  \"password\": \"Farmer@12345\"\n}"
             },
-            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
+            "description": "Run Create user first (or edit these credentials). No farmer account exists until an admin creates one."
           },
           "event": [
             {
@@ -193,7 +196,7 @@
               "raw": "{\n  \"currentPassword\": \"Admin@12345\",\n  \"newPassword\": \"NewAdmin@12345\"\n}"
             },
             "url": { "raw": "{{baseUrl}}/auth/change-password", "host": ["{{baseUrl}}"], "path": ["auth", "change-password"] },
-            "description": "Sample body only — change the password back or use variables. newPassword must be at least 8 characters."
+            "description": "Sample body only — replace with the current password and a new one (at least 8 characters)."
           }
         }
       ]
@@ -218,31 +221,6 @@
               "path": ["sensors", "history"],
               "query": [{ "key": "range", "value": "24h", "description": "1h | 6h | 24h | 7d" }]
             }
-          }
-        },
-        {
-          "name": "Demo scenario — low water",
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"action\": \"low_water\"\n}"
-            },
-            "url": { "raw": "{{baseUrl}}/sensors/demo-action", "host": ["{{baseUrl}}"], "path": ["sensors", "demo-action"] },
-            "description": "Requires Demo Mode ON. Actions: refill | hot_spike | low_water | high_humidity | sensor_fault | normalize."
-          }
-        },
-        {
-          "name": "Demo scenario — reset normal",
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"action\": \"normalize\"\n}"
-            },
-            "url": { "raw": "{{baseUrl}}/sensors/demo-action", "host": ["{{baseUrl}}"], "path": ["sensors", "demo-action"] }
           }
         }
       ]
@@ -614,6 +592,34 @@
       "name": "Device API (IoT)",
       "item": [
         {
+          "name": "Register device (admin only)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deviceId\": \"ESP32-FODDER-01\",\n  \"name\": \"Rack Controller\",\n  \"type\": \"ESP32\",\n  \"firmwareVersion\": \"1.3.0\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/device/register", "host": ["{{baseUrl}}"], "path": ["device", "register"] },
+            "description": "Registers a controller and returns its raw API key once (only the SHA-256 hash is stored). Stores the key in the `deviceApiKey` variable automatically. Optional body fields: `apiKey` (12+ chars custom key), `firmwareVersion`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.success && body.data && body.data.apiKey) {",
+                  "  pm.collectionVariables.set('deviceApiKey', body.data.apiKey);",
+                  "  console.log('Device API key stored in deviceApiKey — it is shown only once.');",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Push reading (x-api-key)",
           "request": {
             "auth": { "type": "noauth" },
@@ -624,10 +630,10 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"temperature\": 26.4,\n  \"humidity\": 68.0,\n  \"waterLevel\": 78.5,\n  \"waterLevelCm\": 29.0,\n  \"flowRateLpm\": 0,\n  \"pumpOn\": false,\n  \"sensorStatus\": {\n    \"dht22\": \"online\",\n    \"waterLevel\": \"online\",\n    \"pumpRelay\": \"online\"\n  },\n  \"rssi\": -58,\n  \"ipAddress\": \"192.168.1.42\",\n  \"firmwareVersion\": \"1.3.0-esp32\",\n  \"source\": \"hardware\"\n}"
+              "raw": "{\n  \"temperature\": 26.4,\n  \"humidity\": 68.0,\n  \"waterLevel\": 78.5,\n  \"waterLevelCm\": 29.0,\n  \"flowRateLpm\": 0,\n  \"pumpOn\": false,\n  \"sensorStatus\": {\n    \"dht22\": \"online\",\n    \"waterLevel\": \"online\",\n    \"pumpRelay\": \"online\"\n  },\n  \"rssi\": -58,\n  \"ipAddress\": \"192.168.1.42\",\n  \"firmwareVersion\": \"1.3.0-esp32\"\n}"
             },
             "url": { "raw": "{{baseUrl}}/device/readings", "host": ["{{baseUrl}}"], "path": ["device", "readings"] },
-            "description": "Same endpoint the ESP32 uses. `source` is \"hardware\" or \"simulator\". Response includes `command` if one is pending."
+            "description": "Same endpoint the ESP32 uses. Readings are always stored with `source: \"hardware\"`. Response includes `command` if a pump command is pending."
           },
           "event": [
             {
@@ -693,7 +699,20 @@
           "request": {
             "method": "POST",
             "url": { "raw": "{{baseUrl}}/device/ESP32-FODDER-01/rotate-key", "host": ["{{baseUrl}}"], "path": ["device", "ESP32-FODDER-01", "rotate-key"] },
-            "description": "Returns the new raw key once. Update `deviceApiKey` here, server/.env DEFAULT_DEVICE_API_KEY (or the simulator env) and firmware config.h. Revoke old keys by overwriting the stored hash."
+            "description": "Returns the new raw key once. Update `deviceApiKey` here and the `DEVICE_API_KEY` in the firmware config.h; the old key stops working immediately."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Maintenance",
+      "item": [
+        {
+          "name": "Run maintenance (cron)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/cron", "host": ["{{baseUrl}}"], "path": ["cron"] },
+            "description": "Prunes sensor readings/notifications past their retention TTL and runs one automation tick. Uses the collection admin JWT by default; Vercel Cron calls it with `Authorization: Bearer <CRON_SECRET>`. Alias: GET/POST /api/cron/cleanup."
           }
         }
       ]

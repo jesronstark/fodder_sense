@@ -7,11 +7,14 @@
 #define WIFI_SSID       "YOUR_WIFI_NAME"
 #define WIFI_PASSWORD   "YOUR_WIFI_PASSWORD"
 
-// Fodder Sense API Server (use https:// in production on Render/Railway)
-// Match DEFAULT_DEVICE_ID / DEFAULT_DEVICE_API_KEY in server/.env
-#define API_BASE_URL    "http://192.168.1.100:5050"
-#define DEVICE_ID       "ESP32-FODDER-01"
-#define DEVICE_API_KEY  "fs_dev_fodder_sense_demo_key_2026"   // demo key — rotate before production
+// Fodder Sense API Server — always use https:// in production (Vercel).
+// Example: "https://your-project.vercel.app/api"
+#define API_BASE_URL    "https://your-project.vercel.app/api"
+// Device ID registered via BOOTSTRAP_DEVICE_ID or POST /api/device/register.
+#define DEVICE_ID       "YOUR_DEVICE_ID"
+// API key for that device, shown once on registration or key rotation.
+// Server-side only its SHA-256 hash is stored.
+#define DEVICE_API_KEY  "PASTE_DEVICE_API_KEY_HERE"
 
 // Pin Assignments (ESP32 DevKit v1)
 #define DHT_PIN         4

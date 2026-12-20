@@ -1,10 +1,8 @@
 'use strict';
 
-const { Device } = require('../models');
 const { getSettings, updateSettings } = require('../services/settingsService');
 const automationService = require('../services/automationService');
 const waterService = require('../services/waterService');
-const socketService = require('../services/socketService');
 const emailService = require('../services/emailService');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
@@ -22,9 +20,9 @@ const updateSettingsHandler = asyncHandler(async (req, res) => {
   const body = req.body;
 
   // Merge nested objects instead of replacing them, so partial updates are safe.
-  const mergedThresholds = { ...previous.thresholds.toObject(), ...(body.thresholds || {}) };
-  const mergedWaterConfig = { ...previous.waterConfig.toObject(), ...(body.waterConfig || {}) };
-  const mergedAlerts = { ...previous.alerts.toObject(), ...(body.alerts || {}) };
+  const mergedThresholds = { ...previous.thresholds, ...(body.thresholds || {}) };
+  const mergedWaterConfig = { ...previous.waterConfig, ...(body.waterConfig || {}) };
+  const mergedAlerts = { ...previous.alerts, ...(body.alerts || {}) };
 
   if (mergedThresholds.minWaterLevel >= mergedThresholds.warningWaterLevel) {
     throw ApiError.badRequest('Minimum water level must be lower than the warning level');
@@ -41,17 +39,16 @@ const updateSettingsHandler = asyncHandler(async (req, res) => {
     ...(body.farmLocation !== undefined ? { farmLocation: body.farmLocation } : {}),
     ...(body.systemEnabled !== undefined ? { systemEnabled: body.systemEnabled } : {}),
     ...(body.pumpMode !== undefined ? { pumpMode: body.pumpMode } : {}),
-    ...(body.demoMode !== undefined ? { demoMode: body.demoMode } : {}),
     thresholds: mergedThresholds,
     waterConfig: mergedWaterConfig,
     alerts: mergedAlerts,
   };
 
-  const updated = await updateSettings(patch, req.user._id);
+  const updated = await updateSettings(patch, req.user.id);
 
   // Turning the master switch off must never leave the pump running.
   if (body.systemEnabled === false && previous.systemEnabled) {
-    const device = await Device.primary();
+    const device = await automationService.getPrimaryDevice();
     if (device?.currentPumpState?.isOn) {
       await automationService.stopPump({
         device,
@@ -70,10 +67,8 @@ const updateSettingsHandler = asyncHandler(async (req, res) => {
     newBaseline !== previous.waterConfig.traditionalBaselineLitersPerDay
   ) {
     await waterService.recalculateBaselines(newBaseline);
-    socketService.emit('water:updated', { recalculated: true, baselineLiters: newBaseline });
   }
 
-  socketService.emit('settings:updated', updated);
   res.json({
     success: true,
     data: { settings: updated, emailConfigured: emailService.isConfigured() },

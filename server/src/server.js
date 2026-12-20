@@ -1,35 +1,38 @@
 'use strict';
 
+/**
+ * Local / self-hosted HTTP server.
+ *
+ * Production runs the same Express app as a Vercel serverless function
+ * (see api/index.js). There are no background intervals, no Socket.io server
+ * and no seed data here: automation runs on device heartbeats and an optional
+ * cron endpoint.
+ */
+
 const http = require('http');
 const env = require('./config/env');
 const app = require('./app');
-const { connectDB, disconnectDB } = require('./config/db');
-const { initSocket } = require('./services/socketService');
-const { startAutomationLoop, stopAutomationLoop } = require('./services/automationService');
-const { startSimulatorLoop, stopSimulatorLoop } = require('./services/simulatorService');
+const { ensureReady } = require('./bootstrap');
+const { checkConnection, closePool } = require('./config/db');
 const logger = require('./utils/logger');
 
-async function bootstrap() {
-  await connectDB();
-
-  // Zero-setup first run: if the database is empty, seed realistic demo data.
-  const { User } = require('./models');
-  const userCount = await User.estimatedDocumentCount();
-  if (userCount === 0) {
-    logger.info('Empty database detected — seeding demo data...');
-    const { seedDatabase } = require('../scripts/seed');
-    await seedDatabase({ skipConnect: true, quiet: true });
+async function start() {
+  const reachable = await checkConnection();
+  if (!reachable) {
+    throw new Error(
+      'Unable to reach Postgres at DATABASE_URL. Check the connection string and that the database is running.'
+    );
   }
 
+  await ensureReady();
+
   const server = http.createServer(app);
-  initSocket(server);
-
-  startAutomationLoop();
-  startSimulatorLoop();
-
   server.listen(env.port, '0.0.0.0', () => {
     logger.info(`Fodder Sense API listening on http://localhost:${env.port}`);
-    logger.info(`Allowed client origin(s): ${env.corsOrigins.join(', ')}`);
+    logger.info(`Environment: ${env.nodeEnv}`);
+    if (env.corsOrigins.length) {
+      logger.info(`Allowed client origin(s): ${env.corsOrigins.join(', ')}`);
+    }
   });
 
   let shuttingDown = false;
@@ -37,10 +40,8 @@ async function bootstrap() {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info(`${signal} received — shutting down gracefully`);
-    stopAutomationLoop();
-    stopSimulatorLoop();
     server.close(async () => {
-      await disconnectDB();
+      await closePool();
       process.exit(0);
     });
     setTimeout(() => process.exit(1), 10000).unref();
@@ -59,7 +60,7 @@ async function bootstrap() {
   return server;
 }
 
-bootstrap().catch((err) => {
+start().catch((err) => {
   logger.error('Failed to start Fodder Sense API', { error: err.message, stack: err.stack });
   process.exit(1);
 });

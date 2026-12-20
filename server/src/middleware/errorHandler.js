@@ -28,21 +28,26 @@ function errorHandler(err, req, res, _next) {
       field: issue.path.join('.'),
       message: issue.message,
     }));
-  } else if (err.name === 'ValidationError' && err.errors) {
-    statusCode = 400;
-    message = Object.values(err.errors)
-      .map((e) => e.message)
-      .join(' ');
-    code = 'VALIDATION_ERROR';
-  } else if (err.name === 'CastError') {
-    statusCode = 400;
-    message = `Invalid value for ${err.path}`;
-    code = 'INVALID_ID';
-  } else if (err.code === 11000) {
+  } else if (err.code === '23505') {
+    // Postgres unique_violation
     statusCode = 409;
-    const field = Object.keys(err.keyValue || {})[0] || 'field';
-    message = `That ${field} is already in use.`;
+    message = 'That record already exists.';
     code = 'DUPLICATE_KEY';
+  } else if (err.code === '23503') {
+    // Postgres foreign_key_violation
+    statusCode = 400;
+    message = 'A referenced record does not exist.';
+    code = 'INVALID_REFERENCE';
+  } else if (err.code === '22P02') {
+    // Postgres invalid_text_representation (e.g. malformed UUID)
+    statusCode = 400;
+    message = 'Invalid identifier format.';
+    code = 'INVALID_ID';
+  } else if (err.code === '23514') {
+    // Postgres check_violation
+    statusCode = 400;
+    message = 'A value is outside the allowed range.';
+    code = 'VALIDATION_ERROR';
   } else if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
     statusCode = 401;
     message = 'Your session is invalid or has expired. Please sign in again.';

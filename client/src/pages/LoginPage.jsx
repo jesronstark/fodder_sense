@@ -22,21 +22,6 @@ import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { Button } from '../components/ui';
 
-const DEMO_ACCOUNTS = [
-  {
-    label: 'Farm Admin',
-    email: 'admin@foddersense.io',
-    password: 'Admin@12345',
-    hint: 'Full access — settings, users & pump control',
-  },
-  {
-    label: 'Farmer',
-    email: 'farmer@foddersense.io',
-    password: 'Farmer@12345',
-    hint: 'Day-to-day monitoring, growth & watering',
-  },
-];
-
 export default function LoginPage() {
   const { login } = useAuth();
   const { isDark, toggleTheme } = useTheme();
@@ -74,12 +59,6 @@ export default function LoginPage() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const fillDemo = (account) => {
-    setEmail(account.email);
-    setPassword(account.password);
-    setError('');
   };
 
   return (
@@ -127,7 +106,7 @@ export default function LoginPage() {
             className="mt-8 space-y-3.5 text-sm font-medium text-emerald-50"
           >
             {[
-              { icon: Waves, text: 'Live ESP32 sensor telemetry over Socket.io' },
+              { icon: Waves, text: 'Live ESP32 sensor telemetry with auto-refreshing charts' },
               { icon: Droplets, text: 'Water savings vs traditional flood irrigation' },
               { icon: CheckCircle2, text: '7–8 day tray growth cycles with harvest tracking' },
               { icon: ShieldCheck, text: 'Safety locks: no dry running, capped pump runtime' },
@@ -261,38 +240,10 @@ export default function LoginPage() {
               </Button>
             </form>
 
-            <div className="mt-6">
-              <p className="text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-2.5">
-                Demo accounts — tap to fill
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {DEMO_ACCOUNTS.map((account) => (
-                  <button
-                    key={account.email}
-                    type="button"
-                    onClick={() => fillDemo(account)}
-                    className="text-left p-3.5 rounded-2xl border border-earth-200 dark:border-emerald-900 bg-white dark:bg-[#121c16] hover:border-brand-400 dark:hover:border-brand-500 hover:shadow-soft transition"
-                  >
-                    <span className="flex items-center justify-between">
-                      <span className="text-sm font-bold text-stone-900 dark:text-stone-100">
-                        {account.label}
-                      </span>
-                      <ArrowRight className="w-4 h-4 text-brand-600 dark:text-brand-400" />
-                    </span>
-                    <span className="block text-xs text-stone-500 dark:text-stone-400 mt-0.5 break-all">
-                      {account.email}
-                    </span>
-                    <span className="block text-[11px] text-stone-400 dark:text-stone-500 mt-1 leading-snug">
-                      {account.hint}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-stone-500 dark:text-stone-400 mt-3 leading-relaxed">
-                Demo passwords are shown in the project README. Change them and your
-                secrets before deploying to production.
-              </p>
-            </div>
+            <p className="text-xs text-stone-500 dark:text-stone-400 mt-6 leading-relaxed text-center">
+              Accounts are created by your farm administrator. Contact them if you
+              need access.
+            </p>
           </motion.div>
         </div>
       </main>

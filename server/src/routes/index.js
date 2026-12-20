@@ -12,5 +12,6 @@ router.use('/notifications', require('./notificationsRoutes'));
 router.use('/settings', require('./settingsRoutes'));
 router.use('/device', require('./deviceRoutes'));
 router.use('/contact', require('./contactRoutes'));
+router.use('/cron', require('./cronRoutes'));
 
 module.exports = router;

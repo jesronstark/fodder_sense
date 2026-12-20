@@ -1,16 +1,42 @@
 'use strict';
 
-const { Device, SensorReading, Schedule, PumpLog } = require('../models');
+const { one, many, query } = require('../config/db');
 const { generateCommandId } = require('../utils/crypto');
 const { toHHMM, toMinuteKey } = require('../utils/date');
-const socketService = require('./socketService');
+const {
+  camelizeRow,
+  normalizeDevice,
+  serializeReading,
+  serializePumpLog,
+} = require('../utils/serialize');
+const ApiError = require('../utils/ApiError');
+const logger = require('../utils/logger');
 const notificationService = require('./notificationService');
 const waterService = require('./waterService');
 const { getSettings } = require('./settingsService');
-const logger = require('../utils/logger');
 
-let tickTimer = null;
-let tickInProgress = false;
+/**
+ * Serverless-friendly automation core.
+ *
+ * There is no background timer in production: the same logic runs on every
+ * controller heartbeat (GET /api/device/commands), on every ingested reading
+ * and on demand through GET /api/cron. Schedule claims are atomic
+ * (last_run_key is guarded in SQL) so overlapping invocations never double-run
+ * a watering schedule.
+ */
+
+async function getPrimaryDevice() {
+  const row = await one('SELECT * FROM devices ORDER BY created_at ASC LIMIT 1');
+  return normalizeDevice(row);
+}
+
+async function getLatestReading(deviceId) {
+  const row = await one(
+    'SELECT * FROM sensor_readings WHERE device_id = $1 ORDER BY recorded_at DESC LIMIT 1',
+    [deviceId]
+  );
+  return row ? serializeReading(row) : null;
+}
 
 /**
  * Overall farm health: healthy | warning | critical, with human-readable reasons.
@@ -42,10 +68,10 @@ function computeOverallStatus({ settings, latestReading, device }) {
 
     if (latestReading.temperature > (t.maxTemp ?? 32)) {
       if (level !== 'critical') level = 'warning';
-      reasons.push(`High temperature (${latestReading.temperature}°C)`);
+      reasons.push(`High temperature (${latestReading.temperature}\u00b0C)`);
     } else if (latestReading.temperature < (t.minTemp ?? 18)) {
       if (level !== 'critical') level = 'warning';
-      reasons.push(`Low temperature (${latestReading.temperature}°C)`);
+      reasons.push(`Low temperature (${latestReading.temperature}\u00b0C)`);
     }
 
     if (
@@ -110,7 +136,7 @@ function evaluateAdaptiveRule({ schedule, settings, latestReading }) {
       shouldRun: false,
       effectiveDuration: 0,
       decision: 'skipped_high_humidity',
-      reason: `Skipped: humidity ${latestReading.humidity}% ≥ ${t.highHumiditySkip ?? 85}% threshold`,
+      reason: `Skipped: humidity ${latestReading.humidity}% \u2265 ${t.highHumiditySkip ?? 85}% threshold`,
     };
   }
 
@@ -120,7 +146,7 @@ function evaluateAdaptiveRule({ schedule, settings, latestReading }) {
       shouldRun: true,
       effectiveDuration: boosted,
       decision: 'boosted_high_temp',
-      reason: `Boosted ${baseDuration}s → ${boosted}s because temperature is ${latestReading.temperature}°C (≥ ${t.highTempBoostTemp ?? 29}°C)`,
+      reason: `Boosted ${baseDuration}s \u2192 ${boosted}s because temperature is ${latestReading.temperature}\u00b0C (\u2265 ${t.highTempBoostTemp ?? 29}\u00b0C)`,
     };
   }
 
@@ -145,60 +171,70 @@ async function startPump({
   user = null,
 }) {
   const settings = await getSettings();
-  const targetDevice = device || (await Device.primary());
-  if (!targetDevice) throw new Error('No controller device registered');
+  const targetDevice = device || (await getPrimaryDevice());
+  if (!targetDevice) {
+    throw new ApiError(400, 'No controller device registered', 'NO_DEVICE');
+  }
 
-  const latestReading = await SensorReading.findOne({ deviceId: targetDevice.deviceId })
-    .sort({ recordedAt: -1 })
-    .lean();
+  const latestReading = await getLatestReading(targetDevice.deviceId);
   const waterLevel = latestReading?.waterLevel ?? 100;
   const t = settings.thresholds || {};
 
   if (!settings.systemEnabled) {
-    const err = new Error('System is currently OFF. Turn the system ON before running the pump.');
-    err.statusCode = 400;
-    err.code = 'SYSTEM_OFF';
-    throw err;
+    throw new ApiError(
+      400,
+      'System is currently OFF. Turn the system ON before running the pump.',
+      'SYSTEM_OFF'
+    );
   }
 
   if (waterLevel < (t.minWaterLevel ?? 20)) {
     await notificationService.createNotification({
       type: 'low_water',
       severity: 'critical',
-      title: 'Pump Blocked — Low Water Level',
+      title: 'Pump Blocked \u2014 Low Water Level',
       message: `Pump could not start because tank water is at ${waterLevel}% (minimum safe level is ${t.minWaterLevel ?? 20}%). Refill tank immediately.`,
       metadata: { waterLevel, minWaterLevel: t.minWaterLevel ?? 20 },
       cooldownKey: 'pump_blocked_low_water',
       cooldownMs: 30 * 1000,
     });
-    const err = new Error(
-      `Safety lock: water level (${waterLevel}%) is below minimum (${t.minWaterLevel ?? 20}%).`
+    throw new ApiError(
+      400,
+      `Safety lock: water level (${waterLevel}%) is below minimum (${t.minWaterLevel ?? 20}%).`,
+      'LOW_WATER_LOCK'
     );
-    err.statusCode = 400;
-    err.code = 'LOW_WATER_LOCK';
-    throw err;
   }
 
-  const safeDuration = Math.max(5, Math.min(t.maxPumpRunSeconds ?? 180, Math.round(durationSeconds)));
+  const safeDuration = Math.max(
+    5,
+    Math.min(t.maxPumpRunSeconds ?? 180, Math.round(durationSeconds))
+  );
   const now = new Date();
   const maxStopAt = new Date(now.getTime() + safeDuration * 1000);
 
-  const log = await PumpLog.create({
-    deviceId: targetDevice.deviceId,
-    action: 'ON',
-    mode,
-    triggerSource,
-    scheduleId,
-    durationSeconds: safeDuration,
-    estimatedWaterLiters: 0,
-    reason,
-    triggeredBy: user?.id || null,
-    triggeredByName: user?.name || (mode === 'auto' ? 'Auto Scheduler' : 'System'),
-    waterLevelAtEvent: latestReading?.waterLevel ?? null,
-    tempAtEvent: latestReading?.temperature ?? null,
-    humidityAtEvent: latestReading?.humidity ?? null,
-    startedAt: now,
-  });
+  const logRow = await one(
+    `INSERT INTO pump_logs
+       (device_id, action, mode, trigger_source, schedule_id, duration_seconds,
+        estimated_water_liters, reason, triggered_by, triggered_by_name,
+        water_level_at_event, temp_at_event, humidity_at_event, started_at)
+     VALUES ($1, 'ON', $2, $3, $4, $5, 0, $6, $7, $8, $9, $10, $11, $12)
+     RETURNING *`,
+    [
+      targetDevice.deviceId,
+      mode,
+      triggerSource,
+      scheduleId,
+      safeDuration,
+      reason,
+      user?.id || null,
+      user?.name || (mode === 'auto' ? 'Auto Scheduler' : 'System'),
+      latestReading?.waterLevel ?? null,
+      latestReading?.temperature ?? null,
+      latestReading?.humidity ?? null,
+      now,
+    ]
+  );
+  const log = serializePumpLog(logRow);
 
   const currentPumpState = {
     isOn: true,
@@ -208,7 +244,7 @@ async function startPump({
     mode,
     reason,
     plannedDurationSeconds: safeDuration,
-    logId: log._id,
+    logId: log.id,
   };
 
   const pendingCommand = {
@@ -220,17 +256,14 @@ async function startPump({
     issuedBy: user?.name || 'System',
   };
 
-  const updatedDevice = await Device.findByIdAndUpdate(
-    targetDevice._id,
-    { $set: { currentPumpState, pendingCommand } },
-    { new: true }
+  const updatedRow = await one(
+    `UPDATE devices
+        SET current_pump_state = $2, pending_command = $3
+      WHERE id = $1
+      RETURNING *`,
+    [targetDevice.id, currentPumpState, pendingCommand]
   );
-
-  socketService.emit('pump:status', {
-    deviceId: updatedDevice.deviceId,
-    pumpState: updatedDevice.currentPumpState,
-    log,
-  });
+  const updatedDevice = normalizeDevice(updatedRow);
 
   await notificationService.createNotification({
     type: 'pump_status',
@@ -244,7 +277,7 @@ async function startPump({
 }
 
 /**
- * Stops the pump, records actual runtime + estimated water, notifies clients.
+ * Stops the pump, records actual runtime + estimated water, raises a notification.
  */
 async function stopPump({
   device = null,
@@ -256,7 +289,7 @@ async function stopPump({
   notifyType = 'pump_status',
 }) {
   const settings = await getSettings();
-  const targetDevice = device || (await Device.primary());
+  const targetDevice = device || (await getPrimaryDevice());
   if (!targetDevice) return null;
 
   const state = targetDevice.currentPumpState || {};
@@ -271,32 +304,41 @@ async function stopPump({
 
   const flowRateLpm = settings.waterConfig?.pumpFlowRateLitersPerMinute || 2.4;
   const estimatedLiters = Number(((actualSeconds / 60) * flowRateLpm).toFixed(2));
-  const latestReading = await SensorReading.findOne({ deviceId: targetDevice.deviceId })
-    .sort({ recordedAt: -1 })
-    .lean();
+  const latestReading = await getLatestReading(targetDevice.deviceId);
 
   if (state.logId) {
-    await PumpLog.findByIdAndUpdate(state.logId, {
-      $set: { durationSeconds: actualSeconds, estimatedWaterLiters: estimatedLiters, endedAt: now },
-    });
+    await query(
+      `UPDATE pump_logs
+          SET duration_seconds = $2, estimated_water_liters = $3, ended_at = $4
+        WHERE id = $1`,
+      [state.logId, actualSeconds, estimatedLiters, now]
+    );
   }
 
-  const offLog = await PumpLog.create({
-    deviceId: targetDevice.deviceId,
-    action: 'OFF',
-    mode,
-    triggerSource,
-    durationSeconds: actualSeconds,
-    estimatedWaterLiters: estimatedLiters,
-    reason,
-    triggeredBy: user?.id || null,
-    triggeredByName: user?.name || (mode === 'safety' ? 'Safety Watchdog' : 'System'),
-    waterLevelAtEvent: latestReading?.waterLevel ?? null,
-    tempAtEvent: latestReading?.temperature ?? null,
-    humidityAtEvent: latestReading?.humidity ?? null,
-    startedAt: now,
-    endedAt: now,
-  });
+  const offLogRow = await one(
+    `INSERT INTO pump_logs
+       (device_id, action, mode, trigger_source, duration_seconds, estimated_water_liters,
+        reason, triggered_by, triggered_by_name, water_level_at_event, temp_at_event,
+        humidity_at_event, started_at, ended_at)
+     VALUES ($1, 'OFF', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+     RETURNING *`,
+    [
+      targetDevice.deviceId,
+      mode,
+      triggerSource,
+      actualSeconds,
+      estimatedLiters,
+      reason,
+      user?.id || null,
+      user?.name || (mode === 'safety' ? 'Safety Watchdog' : 'System'),
+      latestReading?.waterLevel ?? null,
+      latestReading?.temperature ?? null,
+      latestReading?.humidity ?? null,
+      now,
+      now,
+    ]
+  );
+  const offLog = serializePumpLog(offLogRow);
 
   if (estimatedLiters > 0) {
     await waterService.recordPumpWater({
@@ -304,53 +346,48 @@ async function stopPump({
       durationSeconds: actualSeconds,
       temperature: latestReading?.temperature ?? null,
       humidity: latestReading?.humidity ?? null,
-      source: settings.demoMode ? 'simulated' : 'measured',
+      source: 'measured',
       date: now,
     });
   }
 
-  const updatedDevice = await Device.findByIdAndUpdate(
-    targetDevice._id,
-    {
-      $set: {
-        currentPumpState: {
-          isOn: false,
-          startedAt: null,
-          maxStopAt: null,
-          triggerSource,
-          mode,
-          reason,
-          plannedDurationSeconds: 0,
-          logId: null,
-        },
-        pendingCommand: {
-          commandId: generateCommandId(),
-          action: 'OFF',
-          durationSeconds: 0,
-          reason,
-          issuedAt: now,
-          issuedBy: user?.name || 'System',
-        },
-      },
-    },
-    { new: true }
-  );
+  const offPumpState = {
+    isOn: false,
+    startedAt: null,
+    maxStopAt: null,
+    triggerSource,
+    mode,
+    reason,
+    plannedDurationSeconds: 0,
+    logId: null,
+  };
+  const pendingCommand = {
+    commandId: generateCommandId(),
+    action: 'OFF',
+    durationSeconds: 0,
+    reason,
+    issuedAt: now,
+    issuedBy: user?.name || 'System',
+  };
 
-  socketService.emit('pump:status', {
-    deviceId: updatedDevice.deviceId,
-    pumpState: updatedDevice.currentPumpState,
-    log: offLog,
-  });
+  const updatedRow = await one(
+    `UPDATE devices
+        SET current_pump_state = $2, pending_command = $3
+      WHERE id = $1
+      RETURNING *`,
+    [targetDevice.id, offPumpState, pendingCommand]
+  );
+  const updatedDevice = normalizeDevice(updatedRow);
 
   await notificationService.createNotification({
     type: notifyType,
     severity,
     title:
       triggerSource === 'safety_low_water'
-        ? 'Emergency Pump Cutoff — Low Water'
+        ? 'Emergency Pump Cutoff \u2014 Low Water'
         : triggerSource === 'safety_max_runtime'
-        ? 'Pump Auto-Stopped — Max Runtime Limit'
-        : 'Water Pump Turned OFF',
+          ? 'Pump Auto-Stopped \u2014 Max Runtime Limit'
+          : 'Water Pump Turned OFF',
     message: `${reason}${actualSeconds > 0 ? ` (ran ${actualSeconds}s, ~${estimatedLiters} L)` : ''}.`,
     metadata: { action: 'OFF', mode, actualSeconds, estimatedLiters, triggerSource },
   });
@@ -359,8 +396,9 @@ async function stopPump({
 }
 
 /**
- * Single ingestion pipeline shared by the real ESP32 and the demo simulator.
- * Persists the reading, refreshes sensor health, raises alerts and broadcasts live.
+ * Single ingestion pipeline for the ESP32:
+ * persists the reading, refreshes sensor health, raises alerts and applies
+ * the immediate low-water safety cutoff.
  */
 async function ingestReading({ device, payload, source = 'hardware' }) {
   const settings = await getSettings();
@@ -374,60 +412,73 @@ async function ingestReading({ device, payload, source = 'hardware' }) {
   };
   const anyFault = Object.values(sensorStatus).includes('faulty');
 
-  const reading = await SensorReading.create({
-    deviceId: device.deviceId,
-    temperature: Number(Number(payload.temperature).toFixed(1)),
-    humidity: Number(Number(payload.humidity).toFixed(1)),
-    waterLevel: Number(Number(payload.waterLevel).toFixed(1)),
-    waterLevelCm: payload.waterLevelCm ?? null,
-    flowRateLpm: Number(
-      payload.flowRateLpm ||
-        (device.currentPumpState?.isOn
-          ? settings.waterConfig?.pumpFlowRateLitersPerMinute || 2.4
-          : 0)
-    ),
-    pumpOn: payload.pumpOn ?? Boolean(device.currentPumpState?.isOn),
-    sensorStatus,
-    source,
-    recordedAt: now,
-  });
-
-  const updatedDevice = await Device.findByIdAndUpdate(
-    device._id,
-    {
-      $set: {
-        status: anyFault ? 'faulty' : 'online',
-        lastSeenAt: now,
-        lastSource: source,
-        rssi: payload.rssi ?? device.rssi ?? -58,
-        ipAddress: payload.ipAddress || device.ipAddress || '',
-        firmwareVersion: payload.firmwareVersion || device.firmwareVersion || '1.0.0',
-        sensors: {
-          dht22: {
-            status: sensorStatus.dht22,
-            lastSeenAt: now,
-            message:
-              sensorStatus.dht22 === 'faulty' ? 'DHT22 returned invalid checksum/NaN' : 'Reading normally',
-          },
-          waterLevel: {
-            status: sensorStatus.waterLevel,
-            lastSeenAt: now,
-            message:
-              sensorStatus.waterLevel === 'faulty'
-                ? 'Ultrasonic echo timeout'
-                : 'Reading normally',
-          },
-          pumpRelay: {
-            status: sensorStatus.pumpRelay,
-            lastSeenAt: now,
-            message:
-              sensorStatus.pumpRelay === 'faulty' ? 'Relay feedback mismatch' : 'Standby ready',
-          },
-        },
-      },
-    },
-    { new: true }
+  const readingRow = await one(
+    `INSERT INTO sensor_readings
+       (device_id, temperature, humidity, water_level, water_level_cm, flow_rate_lpm,
+        pump_on, sensor_status, source, recorded_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     RETURNING *`,
+    [
+      device.deviceId,
+      Number(Number(payload.temperature).toFixed(1)),
+      Number(Number(payload.humidity).toFixed(1)),
+      Number(Number(payload.waterLevel).toFixed(1)),
+      payload.waterLevelCm ?? null,
+      Number(
+        payload.flowRateLpm ||
+          (device.currentPumpState?.isOn
+            ? settings.waterConfig?.pumpFlowRateLitersPerMinute || 2.4
+            : 0)
+      ),
+      payload.pumpOn ?? Boolean(device.currentPumpState?.isOn),
+      sensorStatus,
+      source,
+      now,
+    ]
   );
+  const reading = serializeReading(readingRow);
+
+  const sensors = {
+    dht22: {
+      status: sensorStatus.dht22,
+      lastSeenAt: now,
+      message: sensorStatus.dht22 === 'faulty' ? 'DHT22 returned invalid checksum/NaN' : 'Reading normally',
+    },
+    waterLevel: {
+      status: sensorStatus.waterLevel,
+      lastSeenAt: now,
+      message: sensorStatus.waterLevel === 'faulty' ? 'Ultrasonic echo timeout' : 'Reading normally',
+    },
+    pumpRelay: {
+      status: sensorStatus.pumpRelay,
+      lastSeenAt: now,
+      message: sensorStatus.pumpRelay === 'faulty' ? 'Relay feedback mismatch' : 'Standby ready',
+    },
+  };
+
+  const updatedRow = await one(
+    `UPDATE devices
+        SET status = $2,
+            last_seen_at = $3,
+            last_source = $4,
+            rssi = $5,
+            ip_address = $6,
+            firmware_version = $7,
+            sensors = $8
+      WHERE id = $1
+      RETURNING *`,
+    [
+      device.id,
+      anyFault ? 'faulty' : 'online',
+      now,
+      source,
+      payload.rssi ?? device.rssi ?? -58,
+      payload.ipAddress || device.ipAddress || '',
+      payload.firmwareVersion || device.firmwareVersion || '1.0.0',
+      sensors,
+    ]
+  );
+  const updatedDevice = normalizeDevice(updatedRow);
 
   // ---- Threshold alerts (with cooldowns to avoid spam) ----
   if (reading.waterLevel < (t.minWaterLevel ?? 20)) {
@@ -460,7 +511,7 @@ async function ingestReading({ device, payload, source = 'hardware' }) {
       type: 'high_temp',
       severity: 'warning',
       title: 'High Temperature Alert',
-      message: `Temperature reached ${reading.temperature}°C (max threshold ${t.maxTemp ?? 32}°C). Adaptive watering may extend misting.`,
+      message: `Temperature reached ${reading.temperature}\u00b0C (max threshold ${t.maxTemp ?? 32}\u00b0C). Adaptive watering may extend misting.`,
       metadata: { temperature: reading.temperature },
       cooldownKey: 'high_temp',
       cooldownMs: 3 * 60 * 1000,
@@ -470,7 +521,7 @@ async function ingestReading({ device, payload, source = 'hardware' }) {
       type: 'low_temp',
       severity: 'warning',
       title: 'Low Temperature Alert',
-      message: `Temperature dropped to ${reading.temperature}°C (min threshold ${t.minTemp ?? 18}°C).`,
+      message: `Temperature dropped to ${reading.temperature}\u00b0C (min threshold ${t.minTemp ?? 18}\u00b0C).`,
       metadata: { temperature: reading.temperature },
       cooldownKey: 'low_temp',
       cooldownMs: 3 * 60 * 1000,
@@ -482,8 +533,8 @@ async function ingestReading({ device, payload, source = 'hardware' }) {
 
   if (anyFault) {
     const faultyNames = Object.entries(sensorStatus)
-      .filter(([, s]) => s === 'faulty')
-      .map(([k]) => k)
+      .filter(([, status]) => status === 'faulty')
+      .map(([key]) => key)
       .join(', ');
     await notificationService.createNotification({
       type: 'sensor_failure',
@@ -508,44 +559,42 @@ async function ingestReading({ device, payload, source = 'hardware' }) {
     });
   }
 
-  const freshDevice = await Device.findOne({ deviceId: device.deviceId });
+  const freshRow = await one('SELECT * FROM devices WHERE id = $1', [device.id]);
+  const freshDevice = normalizeDevice(freshRow) || updatedDevice;
   const overallStatus = computeOverallStatus({ settings, latestReading: reading, device: freshDevice });
-
-  socketService.emit('sensor:reading', { reading, device: freshDevice, overallStatus });
 
   return { reading, device: freshDevice, overallStatus };
 }
 
 /**
- * Watchdog loop (every 5s): offline detection, safety cutoffs and schedules.
+ * Safety + schedule evaluation tick. Called from controller heartbeats
+ * (GET /api/device/commands), new readings and GET /api/cron.
  */
 async function runAutomationTick() {
-  if (tickInProgress) return;
-  tickInProgress = true;
+  const actions = [];
 
   try {
     const settings = await getSettings();
-    const device = await Device.primary();
-    if (!device) return;
+    const device = await getPrimaryDevice();
+    if (!device) return { actions };
 
-    const latestReading = await SensorReading.findOne({ deviceId: device.deviceId })
-      .sort({ recordedAt: -1 })
-      .lean();
+    const latestReading = await getLatestReading(device.deviceId);
     const now = new Date();
     const t = settings.thresholds || {};
 
-    // 1) Offline detection (demo mode provides its own heartbeat)
-    if (device.lastSeenAt && !settings.demoMode) {
+    // 1) Offline detection
+    if (device.lastSeenAt) {
       const ageSec = (now.getTime() - new Date(device.lastSeenAt).getTime()) / 1000;
       if (ageSec > (t.sensorOfflineTimeoutSeconds ?? 120) && device.status !== 'offline') {
-        await Device.findByIdAndUpdate(device._id, {
-          $set: {
-            status: 'offline',
-            'sensors.dht22.status': 'offline',
-            'sensors.waterLevel.status': 'offline',
-            'sensors.pumpRelay.status': 'offline',
-          },
-        });
+        const offlineSensors = {
+          dht22: { ...device.sensors.dht22, status: 'offline' },
+          waterLevel: { ...device.sensors.waterLevel, status: 'offline' },
+          pumpRelay: { ...device.sensors.pumpRelay, status: 'offline' },
+        };
+        await query(
+          "UPDATE devices SET status = 'offline', sensors = $2 WHERE id = $1 AND status <> 'offline'",
+          [device.id, offlineSensors]
+        );
         await notificationService.createNotification({
           type: 'sensor_failure',
           severity: 'critical',
@@ -554,7 +603,8 @@ async function runAutomationTick() {
           cooldownKey: 'device_offline',
           cooldownMs: 5 * 60 * 1000,
         });
-        socketService.emit('device:status', await Device.primary());
+        actions.push('device_offline');
+        return { actions };
       }
     }
 
@@ -574,7 +624,8 @@ async function runAutomationTick() {
           reason: 'System was turned OFF',
           severity: 'info',
         });
-        return;
+        actions.push('pump_stopped_system_off');
+        return { actions };
       }
 
       if (latestReading && latestReading.waterLevel < (t.minWaterLevel ?? 20)) {
@@ -586,7 +637,8 @@ async function runAutomationTick() {
           severity: 'critical',
           notifyType: 'low_water',
         });
-        return;
+        actions.push('pump_stopped_low_water');
+        return { actions };
       }
 
       if (elapsedSec >= (t.maxPumpRunSeconds ?? 180)) {
@@ -597,7 +649,8 @@ async function runAutomationTick() {
           reason: `Safety max runtime limit reached (${t.maxPumpRunSeconds ?? 180}s)`,
           severity: 'warning',
         });
-        return;
+        actions.push('pump_stopped_max_runtime');
+        return { actions };
       }
 
       if (now.getTime() >= maxStopMs) {
@@ -608,60 +661,67 @@ async function runAutomationTick() {
           reason: 'Completed planned watering duration',
           severity: 'info',
         });
-        return;
+        actions.push('pump_stopped_planned');
+        return { actions };
       }
     }
 
-    // 3) Adaptive schedule execution
+    // 3) Adaptive schedule execution (only in auto mode when the pump is idle)
     if (settings.systemEnabled && settings.pumpMode === 'auto' && !device.currentPumpState?.isOn) {
       const currentHHMM = toHHMM(now);
       const currentDay = now.getDay();
       const minuteKey = toMinuteKey(now);
 
-      const schedules = await Schedule.find({ enabled: true });
-      for (const sch of schedules) {
-        if (sch.time !== currentHHMM) continue;
-        if (!sch.daysOfWeek.includes(currentDay)) continue;
-        if (sch.lastRunKey === minuteKey) continue;
+      const schedules = (await many('SELECT * FROM schedules WHERE enabled = true ORDER BY time ASC')).map(
+        camelizeRow
+      );
 
-        const evaluation = evaluateAdaptiveRule({ schedule: sch, settings, latestReading });
+      for (const schedule of schedules) {
+        if (schedule.time !== currentHHMM) continue;
+        if (!Array.isArray(schedule.daysOfWeek) || !schedule.daysOfWeek.includes(currentDay)) continue;
+        if (schedule.lastRunKey === minuteKey) continue;
 
-        await Schedule.findByIdAndUpdate(sch._id, {
-          $set: {
-            lastRunAt: now,
-            lastRunKey: minuteKey,
-            lastOutcome: evaluation.reason,
-          },
-        });
+        const evaluation = evaluateAdaptiveRule({ schedule, settings, latestReading });
+
+        // Atomically claim this minute so concurrent invocations cannot double-run it.
+        const claim = await one(
+          `UPDATE schedules
+              SET last_run_at = $2, last_run_key = $3, last_outcome = $4
+            WHERE id = $1 AND last_run_key IS DISTINCT FROM $3
+            RETURNING id`,
+          [schedule.id, now, minuteKey, evaluation.reason]
+        );
+        if (!claim) continue;
 
         if (!evaluation.shouldRun) {
-          await PumpLog.create({
-            deviceId: device.deviceId,
-            action: 'SKIPPED',
-            mode: 'auto',
-            triggerSource:
+          await query(
+            `INSERT INTO pump_logs
+               (device_id, action, mode, trigger_source, schedule_id, duration_seconds,
+                estimated_water_liters, reason, triggered_by_name, water_level_at_event,
+                temp_at_event, humidity_at_event, started_at, ended_at)
+             VALUES ($1, 'SKIPPED', 'auto', $2, $3, 0, 0, $4, 'Adaptive Engine', $5, $6, $7, $8, $8)`,
+            [
+              device.deviceId,
               evaluation.decision === 'skipped_low_water' ? 'safety_low_water' : 'adaptive',
-            scheduleId: sch._id,
-            durationSeconds: 0,
-            estimatedWaterLiters: 0,
-            reason: evaluation.reason,
-            triggeredByName: 'Adaptive Engine',
-            waterLevelAtEvent: latestReading?.waterLevel ?? null,
-            tempAtEvent: latestReading?.temperature ?? null,
-            humidityAtEvent: latestReading?.humidity ?? null,
-            startedAt: now,
-            endedAt: now,
-          });
+              schedule.id,
+              evaluation.reason,
+              latestReading?.waterLevel ?? null,
+              latestReading?.temperature ?? null,
+              latestReading?.humidity ?? null,
+              now,
+            ]
+          );
 
           await notificationService.createNotification({
             type: evaluation.decision === 'skipped_low_water' ? 'low_water' : 'schedule',
             severity: evaluation.decision === 'skipped_low_water' ? 'critical' : 'info',
             title:
               evaluation.decision === 'skipped_low_water'
-                ? `Schedule "${sch.name}" Blocked`
-                : `Schedule "${sch.name}" Adaptively Skipped`,
+                ? `Schedule "${schedule.name}" Blocked`
+                : `Schedule "${schedule.name}" Adaptively Skipped`,
             message: evaluation.reason,
           });
+          actions.push(`schedule_skipped:${schedule.id}`);
           continue;
         }
 
@@ -670,30 +730,18 @@ async function runAutomationTick() {
           durationSeconds: evaluation.effectiveDuration,
           mode: 'auto',
           triggerSource: evaluation.decision === 'boosted_high_temp' ? 'adaptive' : 'schedule',
-          scheduleId: sch._id,
+          scheduleId: schedule.id,
           reason: evaluation.reason,
         });
+        actions.push(`pump_started:${schedule.id}`);
         break;
       }
     }
   } catch (err) {
     logger.error('Automation tick error', { error: err.message });
-  } finally {
-    tickInProgress = false;
   }
-}
 
-function startAutomationLoop() {
-  if (tickTimer) return;
-  tickTimer = setInterval(runAutomationTick, 5000);
-  logger.info('Automation & safety watchdog started (5s interval)');
-}
-
-function stopAutomationLoop() {
-  if (tickTimer) {
-    clearInterval(tickTimer);
-    tickTimer = null;
-  }
+  return { actions };
 }
 
 module.exports = {
@@ -703,6 +751,6 @@ module.exports = {
   stopPump,
   ingestReading,
   runAutomationTick,
-  startAutomationLoop,
-  stopAutomationLoop,
+  getPrimaryDevice,
+  getLatestReading,
 };

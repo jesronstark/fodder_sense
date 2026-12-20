@@ -6,7 +6,7 @@ const validate = require('../middleware/validate');
 const { requireAuth, authorize } = require('../middleware/auth');
 const { requireDevice } = require('../middleware/deviceAuth');
 const { deviceLimiter } = require('../middleware/rateLimiters');
-const { deviceReadingSchema } = require('../validators/schemas');
+const { deviceReadingSchema, registerDeviceSchema } = require('../validators/schemas');
 
 // ----- IoT device endpoints (API-key auth) -----
 router.post(
@@ -21,6 +21,13 @@ router.post('/commands/:commandId/ack', deviceLimiter, requireDevice, controller
 
 // ----- Dashboard endpoints (JWT auth) -----
 router.get('/status', requireAuth, controller.getDeviceStatus);
+router.post(
+  '/register',
+  requireAuth,
+  authorize('admin'),
+  validate({ body: registerDeviceSchema }),
+  controller.registerDevice
+);
 router.post(
   '/:deviceId/rotate-key',
   requireAuth,

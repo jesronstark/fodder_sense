@@ -1,12 +1,10 @@
 'use strict';
 
-const { SensorReading, Device, Tray, Notification } = require('../models');
-const { computeGrowthInfo } = require('../utils/date');
+const { many } = require('../config/db');
 const automationService = require('../services/automationService');
-const simulatorService = require('../services/simulatorService');
 const { getSettings } = require('../services/settingsService');
 const notificationService = require('../services/notificationService');
-const ApiError = require('../utils/ApiError');
+const { buildTraySlots, serializeReading } = require('../utils/serialize');
 const asyncHandler = require('../utils/asyncHandler');
 
 const RANGE_MS = {
@@ -18,16 +16,22 @@ const RANGE_MS = {
 
 /** Dashboard bootstrap payload — one request hydrates the whole shell. */
 const getLatest = asyncHandler(async (_req, res) => {
-  const [settings, device, trays, unreadCounts] = await Promise.all([
+  const [settings, device, trayRows, unreadCounts] = await Promise.all([
     getSettings(),
-    Device.primary(),
-    Tray.find().sort({ trayNumber: 1 }),
+    automationService.getPrimaryDevice(),
+    many('SELECT * FROM trays ORDER BY tray_number ASC'),
     notificationService.getCounts(),
   ]);
 
-  const latest = device
-    ? await SensorReading.findOne({ deviceId: device.deviceId }).sort({ recordedAt: -1 })
-    : null;
+  const [latest, cycles] = await Promise.all([
+    device ? automationService.getLatestReading(device.deviceId) : Promise.resolve(null),
+    trayRows.length
+      ? many(
+          'SELECT * FROM growth_cycles WHERE id = ANY($1::uuid[])',
+          [trayRows.map((row) => row.current_cycle_id).filter(Boolean)]
+        )
+      : Promise.resolve([]),
+  ]);
 
   const overallStatus = automationService.computeOverallStatus({
     settings,
@@ -35,16 +39,11 @@ const getLatest = asyncHandler(async (_req, res) => {
     device,
   });
 
-  const enrichedTrays = trays.map((tray) => {
-    const json = tray.toJSON();
-    return {
-      ...json,
-      growth:
-        tray.status === 'active'
-          ? computeGrowthInfo(tray.sowingDate, tray.cycleDays)
-          : computeGrowthInfo(null, tray.cycleDays),
-    };
-  });
+  const trays = buildTraySlots(
+    trayRows,
+    cycles,
+    settings.waterConfig?.defaultCycleDays || 8
+  );
 
   res.json({
     success: true,
@@ -53,10 +52,9 @@ const getLatest = asyncHandler(async (_req, res) => {
       device,
       settings,
       overallStatus,
-      trays: enrichedTrays,
+      trays,
       unreadNotifications: unreadCounts.unread,
       criticalNotifications: unreadCounts.critical,
-      simulatorState: settings.demoMode ? simulatorService.getSimState() : null,
     },
   });
 });
@@ -64,12 +62,27 @@ const getLatest = asyncHandler(async (_req, res) => {
 const getHistory = asyncHandler(async (req, res) => {
   const rangeKey = RANGE_MS[req.query.range] ? req.query.range : '24h';
   const since = new Date(Date.now() - RANGE_MS[rangeKey]);
-  const limit = Math.min(600, Number(req.query.limit) || (rangeKey === '7d' ? 280 : 200));
+  const limit = Math.min(
+    600,
+    Number(req.query.limit) || (rangeKey === '7d' ? 280 : 200)
+  );
 
-  const query = { recordedAt: { $gte: since } };
-  if (req.query.deviceId) query.deviceId = req.query.deviceId;
+  const conditions = ['recorded_at >= $1'];
+  const params = [since];
+  if (req.query.deviceId) {
+    params.push(req.query.deviceId);
+    conditions.push(`device_id = $${params.length}`);
+  }
+  params.push(limit);
 
-  const readings = await SensorReading.find(query).sort({ recordedAt: 1 }).limit(limit);
+  const rows = await many(
+    `SELECT * FROM sensor_readings
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY recorded_at ASC
+      LIMIT $${params.length}`,
+    params
+  );
+  const readings = rows.map(serializeReading);
 
   let stats = {
     avgTemp: null,
@@ -100,17 +113,4 @@ const getHistory = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { range: rangeKey, readings, stats } });
 });
 
-const triggerDemoAction = asyncHandler(async (req, res) => {
-  const settings = await getSettings();
-  if (!settings.demoMode) {
-    throw ApiError.badRequest('Enable Demo Mode in Settings to run simulated sensor scenarios.');
-  }
-  const simState = await simulatorService.applyDemoAction(req.body.action);
-  res.json({
-    success: true,
-    data: { simState },
-    message: `Demo scenario "${req.body.action}" applied`,
-  });
-});
-
-module.exports = { getLatest, getHistory, triggerDemoAction };
+module.exports = { getLatest, getHistory };

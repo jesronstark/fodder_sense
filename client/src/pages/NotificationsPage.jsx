@@ -90,7 +90,6 @@ export default function NotificationsPage() {
   const { t } = useLanguage();
   const { addToast } = useToast();
   const {
-    socket,
     unreadCount,
     criticalCount,
     setUnreadCount,
@@ -156,19 +155,13 @@ export default function NotificationsPage() {
     setPage(1);
   }, [type, severity, unreadOnly]);
 
-  // Live refresh when new alerts arrive or counts change elsewhere.
+  // Quietly poll while the page is open so newly raised alerts appear without a manual refresh.
   useEffect(() => {
-    if (!socket) return undefined;
-    const onNew = () => {
-      if (page !== 1) {
-        setPage(1);
-      } else {
-        loadNotifications();
-      }
-    };
-    socket.on('notification:new', onNew);
-    return () => socket.off('notification:new', onNew);
-  }, [socket, page, loadNotifications]);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') loadNotifications();
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [loadNotifications]);
 
   const markRead = async (notification) => {
     if (notification.read) return;

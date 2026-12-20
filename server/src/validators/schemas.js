@@ -4,7 +4,11 @@ const { z } = require('zod');
 
 const objectId = z
   .string()
-  .regex(/^[a-f\d]{24}$/i, 'Invalid identifier');
+  .regex(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    'Invalid identifier'
+  )
+  .describe('UUID');
 
 const email = z.string().trim().email('Enter a valid email address').max(120);
 const password = z.string().min(8, 'Password must be at least 8 characters').max(128);
@@ -55,10 +59,6 @@ const historyQuerySchema = z.object({
   range: z.enum(['1h', '6h', '24h', '7d']).default('24h'),
   limit: z.coerce.number().int().min(1).max(600).optional(),
   deviceId: z.string().trim().max(60).optional(),
-});
-
-const demoActionSchema = z.object({
-  action: z.enum(['refill', 'hot_spike', 'low_water', 'high_humidity', 'sensor_fault', 'normalize']),
 });
 
 // ---------- Trays ----------
@@ -143,7 +143,6 @@ const settingsUpdateSchema = z.object({
   farmLocation: z.string().trim().max(120).optional(),
   systemEnabled: z.boolean().optional(),
   pumpMode: z.enum(['auto', 'manual']).optional(),
-  demoMode: z.boolean().optional(),
   thresholds: thresholdsSchema.optional(),
   waterConfig: waterConfigSchema.optional(),
   alerts: z
@@ -218,7 +217,24 @@ const deviceReadingSchema = z.object({
   rssi: z.coerce.number().min(-120).max(0).optional(),
   ipAddress: z.string().trim().max(60).optional(),
   firmwareVersion: z.string().trim().max(30).optional(),
-  source: z.enum(['hardware', 'simulator']).optional(),
+});
+
+const registerDeviceSchema = z.object({
+  deviceId: z
+    .string()
+    .trim()
+    .min(3, 'Device ID must be at least 3 characters')
+    .max(60)
+    .regex(/^[A-Za-z0-9._-]+$/, 'Use letters, numbers, dots, dashes or underscores only'),
+  name: z.string().trim().min(2).max(100).optional(),
+  type: z.string().trim().max(30).optional(),
+  apiKey: z
+    .string()
+    .trim()
+    .min(12, 'API key must be at least 12 characters')
+    .max(200)
+    .optional(),
+  firmwareVersion: z.string().trim().max(30).optional(),
 });
 
 module.exports = {
@@ -230,7 +246,6 @@ module.exports = {
   changePasswordSchema,
   updateUserSchema,
   historyQuerySchema,
-  demoActionSchema,
   trayUpdateSchema,
   newCycleSchema,
   harvestSchema,
@@ -246,4 +261,5 @@ module.exports = {
   notificationQuerySchema,
   contactSchema,
   deviceReadingSchema,
+  registerDeviceSchema,
 };

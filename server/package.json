@@ -2,17 +2,15 @@
   "name": "fodder-sense-server",
   "version": "1.0.0",
   "private": true,
-  "description": "Fodder Sense — Express + MongoDB (Mongoose) + Socket.io backend",
+  "description": "Fodder Sense — Express REST API on Supabase Postgres, built for Vercel serverless functions",
   "main": "src/server.js",
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "seed": "node scripts/seed.js",
-    "seed:fresh": "node scripts/seed.js --fresh",
-    "simulator": "node scripts/simulator.js",
+    "db:push": "node scripts/setup-db.js",
     "smoke": "node scripts/smoke-test.js",
     "test": "node scripts/smoke-test.js"
   },
@@ -24,13 +22,9 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.9.5",
     "morgan": "^1.10.0",
     "nodemailer": "^6.10.0",
-    "socket.io": "^4.8.1",
+    "pg": "^8.13.1",
     "zod": "^3.24.1"
-  },
-  "devDependencies": {
-    "mongodb-memory-server": "^10.1.3"
   }
 }

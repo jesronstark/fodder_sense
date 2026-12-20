@@ -1,11 +1,10 @@
 'use strict';
 
-const { Device, SensorReading, Schedule, PumpLog, Tray } = require('../models');
+const { one, many } = require('../config/db');
 const automationService = require('../services/automationService');
-const socketService = require('../services/socketService');
 const notificationService = require('../services/notificationService');
 const { getSettings, updateSettings } = require('../services/settingsService');
-const { computeGrowthInfo } = require('../utils/date');
+const { camelizeRow, normalizeDevice, serializePumpLog } = require('../utils/serialize');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -44,14 +43,15 @@ function findNextSchedule(schedules) {
 }
 
 const getStatus = asyncHandler(async (_req, res) => {
-  const [settings, device, schedules] = await Promise.all([
+  const [settings, device] = await Promise.all([
     getSettings(),
-    Device.primary(),
-    Schedule.find().sort({ time: 1 }),
+    automationService.getPrimaryDevice(),
   ]);
-  const latestReading = device
-    ? await SensorReading.findOne({ deviceId: device.deviceId }).sort({ recordedAt: -1 })
-    : null;
+  const [scheduleRows, latestReading] = await Promise.all([
+    many('SELECT * FROM schedules ORDER BY time ASC, created_at ASC'),
+    device ? automationService.getLatestReading(device.deviceId) : Promise.resolve(null),
+  ]);
+  const schedules = scheduleRows.map(camelizeRow);
   const t = settings.thresholds || {};
 
   const thresholdState = {
@@ -83,10 +83,10 @@ const getStatus = asyncHandler(async (_req, res) => {
 
 const toggleSystem = asyncHandler(async (req, res) => {
   const { enabled } = req.body;
-  const settings = await updateSettings({ systemEnabled: enabled }, req.user._id);
+  const settings = await updateSettings({ systemEnabled: enabled }, req.user.id);
 
   if (!enabled) {
-    const device = await Device.primary();
+    const device = await automationService.getPrimaryDevice();
     if (device?.currentPumpState?.isOn) {
       await automationService.stopPump({
         device,
@@ -105,7 +105,6 @@ const toggleSystem = asyncHandler(async (req, res) => {
     message: `${req.user.name} switched the hydroponic system ${enabled ? 'ON' : 'OFF'}.`,
   });
 
-  socketService.emit('settings:updated', settings);
   res.json({
     success: true,
     data: { settings },
@@ -115,7 +114,7 @@ const toggleSystem = asyncHandler(async (req, res) => {
 
 const setMode = asyncHandler(async (req, res) => {
   const { mode } = req.body;
-  const settings = await updateSettings({ pumpMode: mode }, req.user._id);
+  const settings = await updateSettings({ pumpMode: mode }, req.user.id);
 
   await notificationService.createNotification({
     type: 'system',
@@ -124,7 +123,6 @@ const setMode = asyncHandler(async (req, res) => {
     message: `${req.user.name} switched pump control to ${mode.toUpperCase()} mode.`,
   });
 
-  socketService.emit('settings:updated', settings);
   res.json({
     success: true,
     data: { settings },
@@ -175,21 +173,29 @@ const controlPumpManual = asyncHandler(async (req, res) => {
 const getLogs = asyncHandler(async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
-  const query = {};
-  if (req.query.action) query.action = req.query.action;
 
-  const [logs, total] = await Promise.all([
-    PumpLog.find(query)
-      .sort({ startedAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit),
-    PumpLog.countDocuments(query),
+  const conditions = [];
+  const params = [];
+  if (req.query.action) {
+    params.push(String(req.query.action));
+    conditions.push(`action = $${params.length}`);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const [totalRow, rows] = await Promise.all([
+    one(`SELECT count(*)::int AS total FROM pump_logs ${where}`, params),
+    many(
+      `SELECT * FROM pump_logs ${where} ORDER BY started_at DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, limit, (page - 1) * limit]
+    ),
   ]);
+  const total = totalRow?.total || 0;
 
   res.json({
     success: true,
     data: {
-      data: logs,
+      data: rows.map(serializePumpLog),
       total,
       page,
       limit,
